@@ -1,0 +1,5 @@
+config.js
+.claude/
+*.xlsx
+*.csv
+_*.html
