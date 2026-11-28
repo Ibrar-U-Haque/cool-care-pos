@@ -1,5 +1,5 @@
 'use strict';
-/* Ibrar & Brothers Cool Care - shop app */
+/* Cool Care - shop POS & inventory app */
 
 const C = window.APP_CONFIG;
 const app = document.getElementById('app');
@@ -88,7 +88,7 @@ async function init() {
   sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') showLogin(); });
   const { data: { session } } = await sb.auth.getSession();
-  // "Remember me" band tha aur browser dobara khula: logout
+  // Remember me was off and the browser was reopened: log out
   let live = false; try { live = !!sessionStorage.getItem('cc_live'); } catch (_) {}
   if (session && store.get('cc_forget') && !live) { await sb.auth.signOut(); return showLogin(); }
   if (session) await afterLogin(session.user); else showLogin();
@@ -106,7 +106,7 @@ function showLogin() {
   S.user = null; S.profile = null; S.cart = [];
   closeModal();
   const savedEmail = store.get('cc_email') || '';
-  // is device par pichli dafa kis role ne login kiya tha (sirf dikhawa; asal ijazat database se)
+  // which role last logged in on this device (display only; real permissions come from the database)
   const devRole = store.get('cc_role');
   app.innerHTML = `
   <div class="lg-page">
@@ -144,7 +144,7 @@ function showLogin() {
       </form>
     </div>
   </div>`;
-  // girti barf
+  // falling snow
   const snow = $('#lgSnow');
   for (let i = 0; i < 20; i++) {
     const s = document.createElement('i'); s.textContent = '❄';
@@ -153,11 +153,11 @@ function showLogin() {
     s.style.animationDuration = (6 + Math.random() * 7) + 's'; s.style.animationDelay = (-Math.random() * 12) + 's';
     snow.appendChild(s);
   }
-  // Owner / Cashier (sirf dikhawa; asal role database se aata hai)
+  // Owner / Cashier (display only; the real role comes from the database)
   if ($('#lgSwitch')) $('#lgSwitch').onclick = e => {
     e.preventDefault(); store.del('cc_role'); store.del('cc_email'); showLogin();
   };
-  // kaunsa tab chuna hai: login usi role ka hona chahiye
+  // selected tab: the login must belong to that role
   let selRole = devRole || 'owner';
   $('#lgSeg').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -189,7 +189,7 @@ function showLogin() {
       btn.disabled = false; txt.textContent = 'Login';
       return toast(/invalid/i.test(error.message) ? 'Wrong email or password' : errMsg(error), 'bad');
     }
-    // Owner tab se sirf owner, Cashier tab se sirf staff
+    // Owner tab accepts only owners, Cashier tab only staff
     const { data: prof } = await sb.from('profiles').select('role').eq('id', data.user.id).maybeSingle();
     const role = prof && prof.role;
     if ((role === 'owner' && selRole !== 'owner') || (role === 'staff' && selRole !== 'cashier')) {
@@ -198,14 +198,14 @@ function showLogin() {
       const how = devRole ? 'Tap "Use a different account".' : `Please use the ${role === 'owner' ? 'Owner' : 'Cashier'} tab.`;
       return toast(`This is ${role === 'owner' ? 'an owner' : 'a cashier'} account. ${how}`, 'bad');
     }
-    // Remember me: email yaad rakho; na ho to browser band hone par logout
+    // Remember me: keep the email; otherwise log out when the browser closes
     if (f.get('remember')) { store.set('cc_email', email); store.del('cc_forget'); }
     else { store.del('cc_email'); store.set('cc_forget', '1'); }
     try { sessionStorage.setItem('cc_live', '1'); } catch (_) {}
     await afterLogin(data.user);
   };
 }
-// localStorage kabhi kabhi band hota hai (private window) — is liye try/catch
+// localStorage can be blocked (private window), hence try/catch
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} },
@@ -247,7 +247,7 @@ async function loadItems() {
     const { data: c } = await sb.from('item_costs').select('*');
     (c || []).forEach(r => { S.costs[r.item_id] = Number(r.purchase_price); });
   }
-  // cart mein jo items ab nahi rahe un ko hata do
+  // remove cart items that no longer exist
   S.cart = S.cart.filter(l => itemById(l.item_id));
 }
 
@@ -260,10 +260,10 @@ const NAV = [
   ['report', '📊', 'History'],
   ['menu', '☰', 'Menu']
 ];
-// jo screens nav mein nahi, wo kis tab ke neeche highlight hon
+// screens not in the nav: which tab they highlight
 const NAV_PARENT = { low: 'home', purchase: 'menu', users: 'menu' };
 
-// Laptop sidebar: groups
+// Desktop sidebar groups
 const SIDE = [
   ['Sales', [['home', '🏠', 'Dashboard'], ['sale', '🧾', 'POS / Billing'], ['report', '🧾', 'Sales History']]],
   ['Customers', [['udhaar', '📒', 'Customers & Khata']]],
@@ -310,7 +310,7 @@ function showApp() {
   $('#refreshBtn').onclick = async () => { await loadItems(); render(); toast('Data refreshed'); };
   render();
 }
-// Staff (cashier) sirf yeh screens dekh sakta hai
+// Staff (cashier) can only see these screens
 const STAFF_VIEWS = ['sale', 'stock', 'menu'];
 function go(view) { S.view = view; render(); window.scrollTo(0, 0); }
 function updateBadge() {
@@ -375,7 +375,7 @@ async function loadHome() {
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6);
   const { data, error } = await sb.from('sales').select('id, created_at, total, voided, seller_name, summary, device, payment')
     .gte('created_at', start.toISOString()).order('created_at', { ascending: false }).limit(3000);
-  if (hero !== $('#hero')) return; // user doosri screen par chala gaya
+  if (hero !== $('#hero')) return; // user already moved to another screen
   if (error) { $('#hToday').textContent = '—'; $('#hCmp').textContent = errMsg(error); return; }
 
   const ok = data.filter(s => !s.voided);
@@ -428,8 +428,8 @@ async function loadCustomers() {
 }
 const custById = id => (S.customers || []).find(c => c.id === id);
 
-// Har customer ka udhaar: kul udhaar sale - kul wasooli
-// Supabase ek dafa mein 1000 lines deta hai; yeh sab pages jor kar laata hai
+// Each customer's balance: total credit sales - total payments
+// Supabase returns max 1000 rows per request; this pages through all of them
 async function fetchAll(make) {
   let out = [];
   for (let from = 0; ; from += 1000) {
@@ -446,7 +446,7 @@ async function udhaarBalances() {
     fetchAll(() => sb.from('khata_payments').select('id, customer_id, amount, created_at, note').order('id', { ascending: false }))
   ]);
   if (s.error || p.error) throw (s.error || p.error);
-  // udhaar wale returns bhi khata kam karte hain
+  // credit returns also reduce the balance
   const rt = await fetchAll(() => sb.from('sale_returns').select('id, customer_id, total, created_at, summary, seller_name')
     .eq('payment', 'credit').not('customer_id', 'is', null).order('id', { ascending: false }));
   if (rt.error) throw rt.error;
@@ -716,7 +716,7 @@ function renderCustResults(t) {
     : '<p class="empty">No customer found. Tap ＋ New.</p>';
 }
 
-/* ----- Customer ka udhaar, statement aur return (owner + cashier) ----- */
+/* ----- Customer credit, statement and returns (owner + cashier) ----- */
 async function custStatement(id) {
   const { data, error } = await sb.rpc('customer_statement', { p_customer: id });
   if (error) throw error;
@@ -755,7 +755,7 @@ function statementModal(c, st) {
     </div>`);
   $('#stSend', m).onclick = () => { const t = statementText(c, st); c.phone ? window.open(waLink(c.phone, t), '_blank') : shareText(t); };
 }
-// opts: { customer } ya { sale } (bill # se, sirf owner)
+// opts: { customer } or { sale } (by bill #, owner only)
 async function returnModal(opts) {
   const params = opts.customer ? { p_customer: opts.customer.id } : { p_sale: opts.sale };
   const { data, error } = await sb.rpc('returnable_lines', params);
@@ -918,7 +918,7 @@ function stockRow(i) {
 }
 
 const UNIT_LABELS = { piece: 'Piece', kg: 'Kilo (kg) — gas etc.', litre: 'Litre — oil etc.', meter: 'Meter', feet: 'Feet — pipe etc.', gaz: 'Gaz — wire etc.' };
-// opts.prefill: naye item ke liye pehle se bhari values; opts.onSaved(id): save ke baad
+// opts.prefill: initial values for a new item; opts.onSaved(id): called after save
 function itemForm(item, opts = {}) {
   const it = item || { unit: 'piece', stock: 0, min_stock: 0, sale_price: 0, ...(opts.prefill || {}) };
   const cats = catList();
@@ -1037,7 +1037,7 @@ function viewLow(v) {
   };
   loadMoves();
 }
-// WhatsApp ke liye saaf order list: khatam aur kam alag, category ke hisaab se
+// Clean reorder list for WhatsApp: out-of-stock and low separated, grouped by category
 function lowStockMessage(low) {
   const label = i => i.name + (i.company && !i.name.toLowerCase().includes(i.company.toLowerCase()) ? ` (${i.company})` : '');
   let n = 0;
@@ -1057,16 +1057,16 @@ function lowStockMessage(low) {
     `${line}\nTotal: *${low.length} item${low.length === 1 ? '' : 's'}*`;
 }
 
-/* ----- Kam stock ki PICTURE (design/low-stock-picture.svg ke mutabiq) ----- */
+/* ----- Low-stock list as a PICTURE (canvas PNG) ----- */
 function lowStockPicture(low) {
-  const W = 720, PAD = 36, CW = 648;               // design ki chaurai
+  const W = 720, PAD = 36, CW = 648;               // design width
   const out = low.filter(i => i.stock <= 0).sort((a, b) => a.name.localeCompare(b.name));
   const few = low.filter(i => i.stock > 0).sort((a, b) => a.stock / (a.min_stock || 1) - b.stock / (b.min_stock || 1));
   const OUT_ROW = 54, LOW_ROW = 58, HEAD = 52;
   const outH = out.length ? HEAD + out.length * OUT_ROW + 24 : 0;
   const lowH = few.length ? HEAD + few.length * LOW_ROW + 22 : 0;
   let H = 304 + outH + (outH && lowH ? 24 : 0) + lowH + 110;
-  // bohat lambi picture ho to resolution kam (browser ki had ~32k px)
+  // very tall image: lower the resolution (browser limit ~32k px)
   const scale = H * 2 > 30000 ? 1 : 2;
   const cv = document.createElement('canvas');
   cv.width = W * scale; cv.height = H * scale;
@@ -1080,7 +1080,7 @@ function lowStockPicture(low) {
     if (color) { g.fillStyle = color; g.fill(); }
     if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
   };
-  // lamba naam: pehle font chhota, phir bhi na aaye to "…"
+  // long name: shrink the font first, then truncate with "â€¦"
   const fitText = (s, x, y, maxW, color) => {
     let size = 19;
     font(size); while (g.measureText(s).width > maxW && size > 14) font(--size);
@@ -1107,7 +1107,7 @@ function lowStockPicture(low) {
   // tiles
   [['Out of stock', out.length, '#fdecea', '#d92d20'], ['Running low', few.length, '#fff3dc', '#c77700'], ['Total items', low.length, '#e6f2fb', '#0b6fb8']]
     .forEach(([t, n, bg, fg], k) => { const x = 36 + k * 224; rrect(x, 194, 200, 86, 16, bg); text(t, x + 20, 226, 16, fg); text(String(n), x + 20, 262, 32, fg, 800); });
-  // card ka sar (upar gol, neeche seedha)
+  // card header (rounded top, square bottom)
   const cardHead = (y, h, color, title) => {
     rrect(PAD, y, CW, h, 18, '#fff', '#dde5ee');
     rrect(PAD, y, CW, HEAD, 18, color); g.fillStyle = color; g.fillRect(PAD, y + 32, CW, 20);
@@ -1118,7 +1118,7 @@ function lowStockPicture(low) {
     cardHead(y, outH, '#d92d20', '🔴 OUT OF STOCK');
     out.forEach((i, k) => {
       const by = y + 90 + k * OUT_ROW;
-      // category pill ke saath right side par (zyada se zyada 130px), naam baqi jagah mein
+      // category pill on the right (max 130px), name takes the rest
       let catW = 0;
       if (i.category) {
         font(15); let c = i.category;
@@ -1165,7 +1165,7 @@ function showLowStockShare(low) {
   $('#sendPic', m).onclick = () => cv.toBlob(async blob => {
     if (!blob) return toast('Could not make the picture', 'bad');
     const file = new File([blob], fname, { type: 'image/png' });
-    // mobile: seedha share (WhatsApp), laptop: download
+    // mobile: share directly (WhatsApp), desktop: download
     if (deviceType() === 'mobile' && navigator.canShare && navigator.canShare({ files: [file] })) {
       try { await navigator.share({ files: [file], title: 'Order list' }); return; }
       catch (e) { if (e.name === 'AbortError') return; }
@@ -1324,7 +1324,7 @@ async function loadReport() {
   $('#rc').innerHTML = '<option value="">All</option>' + sellers.map(n => `<option ${n === S.repF.cashier ? 'selected' : ''}>${esc(n)}</option>`).join('');
   drawReport();
 
-  // har bill ka discount us ki lines mein baant do (asal mein jitna mila)
+  // spread each bill's discount across its lines (what was actually received)
   const factor = {};
   sales.forEach(s => { const gross = Number(s.total) + Number(s.discount || 0); factor[s.id] = gross > 0 ? Math.max(Number(s.total), 0) / gross : 1; });
   const top = {};
@@ -1333,7 +1333,7 @@ async function loadReport() {
     top[k] = top[k] || { name: k, qty: 0, amount: 0, unit: (itemById(l.item_id) || {}).unit || '' };
     top[k].qty += Number(l.qty); top[k].amount += Number(l.amount) * (factor[l.sale_id] ?? 1);
   });
-  // jo maal wapis aaya wo minus
+  // subtract returned items
   returns.forEach(r => (r.return_lines || []).forEach(l => {
     const t = top[l.item_name]; if (!t) return;
     t.qty -= Number(l.qty); t.amount -= Number(l.amount);
@@ -1359,7 +1359,7 @@ function drawReport() {
   const total = sum(ok), credit = sum(ok.filter(s => s.payment === 'credit'));
   const ids = new Set(ok.map(s => s.id));
   const cost = S.repData.lines.filter(l => ids.has(l.sale_id)).reduce((t, l) => t + Number(l.cost), 0);
-  // is waqt mein jo maal wapis hua (cashier/type filter ke saath)
+  // items returned in this period (with cashier/type filters)
   const rets = (S.repData.returns || []).filter(r => (!f.cashier || r.seller_name === f.cashier) && (!f.type || r.payment === f.type));
   const retTotal = rets.reduce((t, r) => t + Number(r.total), 0);
   const retCost = rets.reduce((t, r) => t + (r.return_lines || []).reduce((a, x) => a + Number(x.cost), 0), 0);
@@ -1393,7 +1393,7 @@ async function viewBill(id) {
   const cust = custById(s.customer_id);
   showReceipt({ id, lines: data.map(l => ({ name: l.item_name, entered_qty: l.entered_qty ?? l.qty, entered_unit: l.entered_unit, amount: Number(l.amount) })),
     disc: Number(s.discount), cust: s.customer, phone: cust && cust.phone, payment: s.payment, total: Number(s.total), date: new Date(s.created_at), seller: s.seller_name });
-  // owner bill se seedha maal wapis le sakta hai (cash bhi)
+  // owner can return items directly from a bill (cash too)
   const acts = $('#modal .modal-actions');
   if (isOwner() && !s.voided && acts) {
     const b = document.createElement('button');
@@ -1531,7 +1531,7 @@ function ledger(c) {
 }
 
 /* ---------------- MENU / SETTINGS ---------------- */
-/* ----- Backup: saara data ek Excel file mein (sirf owner) ----- */
+/* ----- Backup: all data in one Excel file (owner only) ----- */
 function backupAgeText() {
   const t = Number(store.get('cc_last_backup'));
   if (!t) return 'No backup downloaded on this device yet.';
@@ -1543,7 +1543,7 @@ async function downloadBackup(btn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = 'Preparing backup...';
   try {
     await loadXlsx();
-    // har table ki saari lines (1000 se zyada bhi)
+    // all rows of every table (beyond 1000 too)
     const get = async (table, cols = '*', order = 'id') => {
       const { data, error } = await fetchAll(() => sb.from(table).select(cols).order(order));
       if (error) throw new Error(`${table}: ${errMsg(error)}`);
@@ -1655,7 +1655,7 @@ function viewPurchase(v) {
 }
 
 /* ---------------- IMPORT BILL (Excel / CSV) ---------------- */
-// Excel parhne ki library sirf zaroorat par load hoti hai
+// the Excel library is loaded only when needed
 function loadXlsx() {
   if (window.XLSX) return Promise.resolve();
   return new Promise((ok, bad) => {
@@ -1673,7 +1673,7 @@ const COLS = {
   total: /amount|total|value|amt/i
 };
 function guessColumns(rows) {
-  // header row: pehli 10 lines mein jis mein "item/name" jaisa lafz ho
+  // header row: the first of the top 10 rows containing a word like "item/name"
   let h = -1;
   for (let r = 0; r < Math.min(rows.length, 10); r++) if (rows[r].some(c => typeof c === 'string' && COLS.name.test(c))) { h = r; break; }
   const map = { name: -1, qty: -1, rate: -1, total: -1 };
@@ -1685,7 +1685,7 @@ function guessColumns(rows) {
   }
   const body = rows.slice(h + 1).filter(r => r.some(c => String(c ?? '').trim()));
   const width = Math.max(0, ...rows.map(r => r.length));
-  if (map.name === -1) { // bina header: sab se zyada text wala column naam hai
+  if (map.name === -1) { // no header: the most text-heavy column is the name
     let best = -1, bestN = -1;
     for (let i = 0; i < width; i++) { const n = body.filter(r => typeof r[i] === 'string' && num(r[i]) == null).length; if (n > bestN) { bestN = n; best = i; } }
     map.name = best;
@@ -1693,14 +1693,14 @@ function guessColumns(rows) {
   const numericCols = [];
   for (let i = 0; i < width; i++) if (i !== map.name && body.filter(r => num(r[i]) != null).length >= body.length * 0.5) numericCols.push(i);
   const free = numericCols.filter(i => !Object.values(map).includes(i));
-  // bacha hua: pehla number = qty, aakhri = total, beech wala = rate
+  // remaining: first number = qty, last = total, middle = rate
   if (map.qty === -1 && free.length) map.qty = free.shift();
   if (map.total === -1 && free.length) map.total = free.pop();
   if (map.rate === -1 && free.length) map.rate = free.shift();
   return { header: h, map, width };
 }
 
-// naam milana: chhoti ghaltiyon ke saath bhi
+// fuzzy name matching, tolerant of small typos
 const SYN = { capister: 'capacitor', capasitor: 'capacitor', capacitar: 'capacitor', cap: 'capacitor', coper: 'copper', road: 'rod',
   tap: 'tape', val: 'valve', vall: 'valve', gag: 'gauge', gage: 'gauge', blub: 'bulb', realy: 'relay', rely: 'relay', cabel: 'cable',
   mfd: 'uf', not: 'nut', nout: 'nut', breakar: 'breaker', tarminal: 'terminal', gass: 'gas', angal: 'angle', angel: 'angle', ft: 'feet', f: 'feet' };
@@ -1718,7 +1718,7 @@ function matchItem(text) {
     const common = a.filter(t => b.includes(t)).length;
     let s = 2 * common / (a.length + tokens(it.name).length);
     const bNums = b.filter(t => /\d/.test(t));
-    if (aNums.length && aNums.some(n => !bNums.includes(n))) s *= 0.5;   // size/number alag ho to kam yaqeen
+    if (aNums.length && aNums.some(n => !bNums.includes(n))) s *= 0.5;   // different size/number means lower confidence
     if (aNums.length && aNums.every(n => bNums.includes(n))) s += 0.1;
     if (s > bestS) { bestS = s; best = it; }
   }

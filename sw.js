@@ -1,5 +1,5 @@
-// App ki files phone mein save rakhta hai taake app jaldi khule.
-// Data (stock, sale) hamesha internet se naya aata hai.
+// Caches the app files on the device so the app opens fast.
+// Data (stock, sales) always comes fresh from the network.
 const CACHE = 'cool-care-v9';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'img/shop.svg'];
 
@@ -12,8 +12,8 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // database calls seedhe internet se
-  // Pehle internet se naya version, na mile to save shuda
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // database calls go straight to the network
+  // Network first; fall back to the cache when offline
   e.respondWith(
     fetch(e.request).then(res => {
       const copy = res.clone();

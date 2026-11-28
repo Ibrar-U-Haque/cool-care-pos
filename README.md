@@ -3,6 +3,14 @@
 A point-of-sale, inventory and customer-credit (khata) app built for a real **AC & refrigerator spare-parts shop**, and used there every day.
 It is an installable PWA that runs on laptops and phones, with a Supabase (PostgreSQL) backend.
 
+> Screenshots use sample data only.
+
+![Dashboard](screenshots/dashboard.png)
+
+![POS / Billing](screenshots/pos.png)
+
+![Mobile views](screenshots/mobile.png)
+
 ## Features
 
 **POS / Billing**

@@ -1,7 +1,7 @@
 -- =====================================================================
---  Ibrar & Brothers Cool Care  -  Database setup
---  Supabase -> SQL Editor -> New query -> yeh poora paste karein -> Run
---  (Dobara chalane se data delete nahi hota)
+--  Cool Care  -  Database setup
+--  Supabase -> SQL Editor -> New query -> paste all of this -> Run
+--  (Safe to re-run: existing data is not deleted)
 -- =====================================================================
 
 -- ---------- Tables ----------
@@ -29,7 +29,7 @@ create table if not exists public.items (
   created_at  timestamptz not null default now()
 );
 
--- Purchase price alag table mein, taake staff na dekh sake
+-- Purchase price in a separate table so staff cannot see it
 create table if not exists public.item_costs (
   item_id        bigint primary key references public.items(id) on delete cascade,
   purchase_price numeric(14,2) not null default 0
@@ -53,7 +53,7 @@ create table if not exists public.sale_lines (
   sale_id       bigint not null references public.sales(id) on delete cascade,
   item_id       bigint references public.items(id),
   item_name     text,
-  qty           numeric(14,3) not null,      -- item ki asal unit mein (kg, piece ...)
+  qty           numeric(14,3) not null,      -- in the item's base unit (kg, piece ...)
   entered_qty   numeric(14,3),
   entered_unit  text,
   amount        numeric(14,2) not null,
@@ -73,24 +73,24 @@ create table if not exists public.purchases (
   note        text
 );
 
--- ---------- Version 2: Customers / Udhaar khata / Stock adjustment ----------
+-- ---------- Version 2: Customers / Credit ledger / Stock adjustment ----------
 create table if not exists public.customers (
   id            bigint generated always as identity primary key,
   name          text not null,
   phone         text,
   area          text,
-  credit_limit  numeric(14,2) not null default 0,   -- 0 = koi had nahi
+  credit_limit  numeric(14,2) not null default 0,   -- 0 = no limit
   active        boolean not null default true,
   created_at    timestamptz not null default now()
 );
 
--- Sale: Cash ya Udhaar (credit), aur kis customer ko
+-- Sale: cash or credit, and for which customer
 alter table public.sales add column if not exists payment text not null default 'cash';
 alter table public.sales add column if not exists customer_id bigint references public.customers(id);
 alter table public.sales drop constraint if exists sales_payment_check;
 alter table public.sales add constraint sales_payment_check check (payment in ('cash','credit'));
 
--- Udhaar ki wasooli (customer ne paise wapis diye)
+-- Credit payments received from customers
 create table if not exists public.khata_payments (
   id           bigint generated always as identity primary key,
   created_at   timestamptz not null default now(),
@@ -100,25 +100,25 @@ create table if not exists public.khata_payments (
   note         text
 );
 
--- Stock ki durusti (toot phoot, gum, ginti ka farq)
+-- Stock adjustments (damage, loss, count difference)
 create table if not exists public.stock_adjustments (
   id          bigint generated always as identity primary key,
   created_at  timestamptz not null default now(),
   created_by  uuid references public.profiles(id) default auth.uid(),
   item_id     bigint references public.items(id),
   item_name   text,
-  qty         numeric(14,3) not null,               -- + barha, - kam hua
+  qty         numeric(14,3) not null,               -- + increase, - decrease
   reason      text
 );
 
--- ---------- Version 3: Item return (maal wapis) ----------
+-- ---------- Version 3: Item returns ----------
 create table if not exists public.sale_returns (
   id           bigint generated always as identity primary key,
   created_at   timestamptz not null default now(),
   created_by   uuid references public.profiles(id) default auth.uid(),
-  seller_name  text,                                   -- kis ne return liya
+  seller_name  text,                                   -- who processed the return
   customer_id  bigint references public.customers(id),
-  payment      text not null default 'credit',         -- credit = khata kam, cash = paise wapis
+  payment      text not null default 'credit',         -- credit = reduce balance, cash = refund
   total        numeric(14,2) not null default 0,
   summary      text,
   note         text
@@ -130,7 +130,7 @@ create table if not exists public.return_lines (
   sale_id       bigint references public.sales(id),
   item_id       bigint references public.items(id),
   item_name     text,
-  qty           numeric(14,3) not null,                -- item ki asal unit mein
+  qty           numeric(14,3) not null,                -- in the item's base unit
   amount        numeric(14,2) not null,
   cost          numeric(14,2) not null default 0
 );
@@ -152,7 +152,7 @@ language sql stable security definer set search_path = public as $$
   select role from public.profiles where id = auth.uid()
 $$;
 
--- Naya user: pehla user OWNER, baaqi sab "pending" (owner approve karega)
+-- New user: first user becomes OWNER, others are "pending" until the owner approves
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -172,7 +172,7 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- Jo users pehle se bane hon un ki profile bhi bana do
+-- Create profiles for users that already exist
 insert into public.profiles (id, email, full_name, role)
 select u.id, u.email, split_part(u.email, '@', 1), 'pending'
 from auth.users u
@@ -193,7 +193,7 @@ alter table public.customers  enable row level security;
 alter table public.khata_payments    enable row level security;
 alter table public.stock_adjustments enable row level security;
 
--- Customers: staff udhaar sale ke liye customer chun aur bana sakta hai, badal/mita sirf owner
+-- Customers: staff can pick and create customers for credit sales; only the owner can edit/delete
 drop policy if exists customers_select on public.customers;
 drop policy if exists customers_insert on public.customers;
 drop policy if exists customers_update on public.customers;
@@ -204,7 +204,7 @@ create policy customers_insert on public.customers for insert to authenticated
 create policy customers_update on public.customers for update to authenticated
   using (public.my_role() = 'owner') with check (public.my_role() = 'owner');
 
--- Wasooli aur stock durusti: sirf owner
+-- Payments and stock adjustments: owner only
 drop policy if exists khata_owner on public.khata_payments;
 create policy khata_owner on public.khata_payments for all to authenticated
   using (public.my_role() = 'owner') with check (public.my_role() = 'owner');
@@ -212,7 +212,7 @@ drop policy if exists adjust_owner on public.stock_adjustments;
 create policy adjust_owner on public.stock_adjustments for select to authenticated
   using (public.my_role() = 'owner');
 
--- Returns: seedha sirf owner dekhe; staff sirf functions ke zariye (customer_statement, create_return)
+-- Returns: direct access for owner only; staff only through functions (customer_statement, create_return)
 alter table public.sale_returns enable row level security;
 alter table public.return_lines enable row level security;
 drop policy if exists returns_owner on public.sale_returns;
@@ -247,7 +247,7 @@ create policy item_costs_owner on public.item_costs for all to authenticated
   using (public.my_role() = 'owner') with check (public.my_role() = 'owner');
 
 drop policy if exists sales_select on public.sales;
--- Owner sab sales dekhta hai, staff sirf apni
+-- Owner sees all sales, staff only their own
 create policy sales_select on public.sales for select to authenticated
   using (public.my_role() = 'owner' or (public.my_role() = 'staff' and created_by = auth.uid()));
 
@@ -264,8 +264,8 @@ grant select, insert, update, delete on all tables in schema public to authentic
 grant usage, select on all sequences in schema public to authenticated;
 revoke all on all tables in schema public from anon;
 
--- ---------- Sale (stock khud kam hota hai) ----------
--- purana version (bina Cash/Udhaar) hata do
+-- ---------- Sale (stock decreases automatically) ----------
+-- drop the old version (without cash/credit)
 drop function if exists public.create_sale(jsonb, text, numeric, text);
 create or replace function public.create_sale(
   p_lines jsonb, p_customer text default null, p_discount numeric default 0, p_device text default null,
@@ -302,12 +302,12 @@ begin
   for v_line in select * from jsonb_array_elements(p_lines) loop
     v_qty := (v_line->>'qty')::numeric;
     v_amt := coalesce((v_line->>'amount')::numeric, 0);
-    if v_qty is null or v_qty <= 0 then raise exception 'Quantity ghalat hai'; end if;
+    if v_qty is null or v_qty <= 0 then raise exception 'Invalid quantity'; end if;
 
     select * into v_item from public.items where id = (v_line->>'item_id')::bigint for update;
-    if not found then raise exception 'Item nahi mila'; end if;
+    if not found then raise exception 'Item not found'; end if;
     if v_item.stock < v_qty then
-      raise exception 'Stock kam hai: % (sirf % % baqi)', v_item.name, trim_scale(v_item.stock), v_item.unit;
+      raise exception 'Not enough stock: % (only % % left)', v_item.name, trim_scale(v_item.stock), v_item.unit;
     end if;
 
     select coalesce(purchase_price, 0) into v_cost from public.item_costs where item_id = v_item.id;
@@ -329,18 +329,18 @@ begin
   return v_sale;
 end $$;
 
--- ---------- Sale cancel (stock wapis) ----------
+-- ---------- Cancel sale (stock restored) ----------
 create or replace function public.void_sale(p_sale bigint) returns void
 language plpgsql security definer set search_path = public as $$
 declare r record;
 begin
   if public.my_role() is distinct from 'owner' then
-    raise exception 'Sirf owner sale cancel kar sakta hai';
+    raise exception 'Only the owner can cancel a sale';
   end if;
   if not exists (select 1 from public.sales where id = p_sale and not voided) then
-    raise exception 'Sale nahi mili ya pehle se cancel hai';
+    raise exception 'Sale not found or already cancelled';
   end if;
-  -- jis bill ka kuch maal wapis ho chuka, us ko cancel karne se stock do dafa barhega
+  -- cancelling a bill with returns would restore stock twice
   if exists (select 1 from public.return_lines where sale_id = p_sale) then
     raise exception 'This bill has returned items, so it cannot be cancelled';
   end if;
@@ -350,7 +350,7 @@ begin
   update public.sales set voided = true where id = p_sale;
 end $$;
 
--- ---------- Purchase (stock khud barhta hai) ----------
+-- ---------- Purchase (stock increases automatically) ----------
 create or replace function public.add_purchase(
   p_item bigint, p_qty numeric, p_total_cost numeric default 0, p_supplier text default null, p_note text default null
 ) returns bigint
@@ -358,12 +358,12 @@ language plpgsql security definer set search_path = public as $$
 declare v_id bigint; v_name text; v_unit numeric;
 begin
   if public.my_role() is distinct from 'owner' then
-    raise exception 'Sirf owner purchase entry kar sakta hai';
+    raise exception 'Only the owner can add purchases';
   end if;
-  if p_qty is null or p_qty <= 0 then raise exception 'Quantity ghalat hai'; end if;
+  if p_qty is null or p_qty <= 0 then raise exception 'Invalid quantity'; end if;
 
   select name into v_name from public.items where id = p_item for update;
-  if not found then raise exception 'Item nahi mila'; end if;
+  if not found then raise exception 'Item not found'; end if;
 
   v_unit := case when coalesce(p_total_cost, 0) > 0 then p_total_cost / p_qty else null end;
 
@@ -381,7 +381,7 @@ begin
   return v_id;
 end $$;
 
--- ---------- Stock durusti (sirf owner) ----------
+-- ---------- Stock adjustment (owner only) ----------
 create or replace function public.adjust_stock(p_item bigint, p_qty numeric, p_reason text default null) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_item public.items%rowtype;
@@ -400,7 +400,7 @@ begin
   update public.items set stock = stock + p_qty where id = p_item;
 end $$;
 
--- ---------- Customer ka hisaab (owner aur staff dono; staff ko sirf ek customer) ----------
+-- ---------- Customer statement (owner and staff; staff one customer at a time) ----------
 create or replace function public.customer_statement(p_customer bigint) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
@@ -422,8 +422,8 @@ begin
       ) x), '[]'::jsonb));
 end $$;
 
--- ---------- Jo maal wapis ho sakta hai ----------
--- staff: sirf customer ki udhaar wali khareedari; owner: customer ya bill # se (cash bhi)
+-- ---------- Returnable lines ----------
+-- staff: only the customer's credit purchases; owner: by customer or bill # (cash too)
 create or replace function public.returnable_lines(p_customer bigint default null, p_sale bigint default null)
 returns table (line_id bigint, sale_id bigint, sold_at timestamptz, payment text, item_id bigint, item_name text,
                qty numeric, returned numeric, entered_qty numeric, entered_unit text, amount numeric)
@@ -435,7 +435,7 @@ begin
   if p_customer is null and p_sale is null then raise exception 'Choose a customer or a bill'; end if;
   if r = 'staff' and p_customer is null then raise exception 'Choose a customer'; end if;
   return query
-    -- amount = bill ka discount nikaal kar (customer ne asal mein jo diya)
+    -- amount = net of bill discount (what the customer actually paid)
     select l.id, s.id, s.created_at, s.payment, l.item_id, l.item_name, l.qty,
            coalesce((select sum(rl.qty) from public.return_lines rl where rl.sale_line_id = l.id), 0)::numeric,
            l.entered_qty, l.entered_unit,
@@ -448,7 +448,7 @@ begin
     order by s.created_at desc, l.id;
 end $$;
 
--- ---------- Maal wapis lena (stock barhta hai; udhaar ho to khata kam) ----------
+-- ---------- Create return (stock increases; credit reduces the balance) ----------
 create or replace function public.create_return(p_lines jsonb, p_note text default null) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare
@@ -464,7 +464,7 @@ begin
   for x in select * from jsonb_array_elements(p_lines) loop
     v_qty := (x->>'qty')::numeric;
     if v_qty is null or v_qty <= 0 then raise exception 'Invalid quantity'; end if;
-    -- amount = line ki raqam, bill ke discount ke hisaab se kam (jitna customer ne asal mein diya)
+    -- amount = line amount reduced by the bill's discount (what the customer actually paid)
     select sl.id, sl.sale_id, sl.item_id, sl.item_name, sl.qty, sl.cost,
            round(sl.amount * case when s.total + s.discount > 0 then greatest(s.total, 0) / (s.total + s.discount) else 1 end, 2) as amount,
            s.customer_id as cust, s.payment as pay, s.voided as voided
